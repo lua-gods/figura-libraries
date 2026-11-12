@@ -46,7 +46,7 @@ local mod = {
 
    selfPat = false, -- for debugging
 
-   skipUuidVerificationForNewPatpatProtocol = true,
+   skipUuidVerificationForNewPatpatProtocol = false,
 }
 
 mod.events = {
