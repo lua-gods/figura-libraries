@@ -34,6 +34,8 @@ end
 ---enableModels?: {[number]: {[1]: ModelPart, [2]: Vector2}[]},
 ---noColor: boolean[],
 ---colorMatrix?: auria.clothes.colorMatrixFunc,
+---disableGroups: string[][],
+---disableGroupsAll: string[],
 ---}
 ---@alias auria.clothes.groupData {
 ---clothesLimitX: number?,
@@ -77,7 +79,7 @@ function lib.new(name, textureSize, modelpartsList, groups, defaultOutfit, confi
       ping = nil,
       ---@type {[string]: {[string]: number}}
       appliedColorMatToggable = {},
-      ---@type ModelPart[][]
+      ---@type {[string]: ModelPart[]}[]
       groupsModelparts = {},
    }
    local groupsData = obj.groupsData
@@ -137,12 +139,15 @@ function lib.new(name, textureSize, modelpartsList, groups, defaultOutfit, confi
    for i, groupsInfo in pairs(modelpartsData) do
       local modelparts = modelpartsList[i]
       if modelparts.reUse then
-         local group = groups[i]
+         local k = groupsInfo[1]
+         local group = groups[k]
+         local tbl = {}
+         groupsModelparts[k][i] = tbl
          for _, model in ipairs(modelparts) do
-            model:visible(false)
+            model:visible(true)
                :setPrimaryTexture('CUSTOM', group.texture)
                :setSecondaryRenderType('NONE')
-            table.insert(groupsModelparts[i], model)
+            table.insert(tbl, model)
          end
       else
          for _, model in ipairs(modelparts) do
@@ -160,7 +165,11 @@ function lib.new(name, textureSize, modelpartsList, groups, defaultOutfit, confi
                   :visible(false)
                   :setPrimaryTexture('CUSTOM', group.texture)
                   :setSecondaryRenderType('NONE')
-               table.insert(groupsModelparts[v], newModel)
+               local myGroupModels = groupsModelparts[v]
+               if not myGroupModels[i] then
+                  myGroupModels[i] = {}
+               end
+               table.insert(myGroupModels[i], newModel)
                modelsGroup:addChild(newModel)
                local dist = group.distance
                for _, vertexGroup in pairs(newModel:getAllVertices()) do
@@ -192,21 +201,25 @@ function lib.new(name, textureSize, modelpartsList, groups, defaultOutfit, confi
          end
       end
       obj.copyTextures = texCopy
-      local tbl2 = {}
+      local texturesCopy = {}
       for i, modelparts in pairs(modelpartsList) do
          local tex = modelparts.texture
          if tex then
-            tbl2[i] = textures:copy(tex:getName()..".copy", tex)
+            texturesCopy[i] = textures:copy(tex:getName()..".copy", tex)
          end
       end
-      obj.copyTexturesToggable = tbl2
+      obj.copyTexturesToggable = texturesCopy
 
       obj.modelpartsCopy = {}
       for i, v in pairs(obj.groupsModelparts) do
          local tbl = {}
          obj.modelpartsCopy[i] = tbl
          for k, v2 in pairs(v) do
-            tbl[k] = v2:copy("")
+            local tbl2 = {}
+            tbl[k] = tbl2
+            for j, v3 in pairs(v2) do
+               tbl2[j] = v3:copy("")
+            end
          end
       end
       obj.toggableModelsCopy = {}
@@ -228,7 +241,7 @@ end
 
 ---@param self auria.clothes.handler
 ---@param outfit {[string]: Vector4}
----@param groupsModelparts ModelPart[][]
+---@param groupsModelparts {[string]: ModelPart[]}[]
 ---@param toggableModels auria.clothes.modelpartsData
 ---@param allowColorMatrix boolean
 local function updateRaw(self, outfit, groupsModelparts, toggableModels, allowColorMatrix)
@@ -243,6 +256,7 @@ local function updateRaw(self, outfit, groupsModelparts, toggableModels, allowCo
       end
    end
    -- update layers
+   local disabledGroups = {}
    for groupI, group in pairs(self.groups) do
       local groupData = self.groupsData[groupI]
       local current = outfit[group.title] or vec(0, 1, 1, 1)
@@ -251,9 +265,12 @@ local function updateRaw(self, outfit, groupsModelparts, toggableModels, allowCo
       local noColor = group.noColor and group.noColor[id]
       local color = noColor and vec(1, 1, 1) or current.yzw --[[@as Vector3]]
       local colorMat
+      local myDist = group.distance
       if id < 1 then
-         for _, model in pairs(groupsModelparts[groupI]) do
-            model:visible(false)
+         for _, modelparts in pairs(groupsModelparts[groupI]) do
+            for _, model in pairs(modelparts) do
+               model:visible(false)
+            end
          end
       else
          local uv = vec(
@@ -264,6 +281,17 @@ local function updateRaw(self, outfit, groupsModelparts, toggableModels, allowCo
          uvMat:translate(uv)
          uvMat:scale(groupData.uvScale)
          local modelColor = color
+         local disableGroups = group.disableGroups and group.disableGroups[id]
+         if disableGroups then
+            for _, v in pairs(disableGroups) do
+               disabledGroups[v] = myDist
+            end
+         end
+         if group.disableGroupsAll then
+            for _, v in pairs(group.disableGroupsAll) do
+               disabledGroups[v] = myDist
+            end
+         end
          if group.colorMatrix and not noColor and allowColorMatrix then
             colorMat = group.colorMatrix(color, id)
             local tex = group.texture
@@ -284,23 +312,37 @@ local function updateRaw(self, outfit, groupsModelparts, toggableModels, allowCo
                modelColor = vec(1, 1, 1)
             end
          end
-         for _, model in pairs(groupsModelparts[groupI]) do
-            model:visible(true)
-               :color(modelColor)
-               :uvMatrix(uvMat)
+         for _, modelparts in pairs(groupsModelparts[groupI]) do
+            for _, model in pairs(modelparts) do
+               model:visible(true)
+                  :color(modelColor)
+                  :uvMatrix(uvMat)
+            end
          end
       end
       local myToggableModels = group.enableModels and group.enableModels[id]
       if myToggableModels then
          for _, toggableModel in pairs(myToggableModels) do
             local name = toggableModel[1]
-            if toggableModelsPriority[name] < group.distance then
-               toggableModelsPriority[name] = group.distance
+            if toggableModelsPriority[name] < myDist then
+               toggableModelsPriority[name] = myDist
                toggableModelsData[name] = {
                   toggableModel[2], -- uv
                   color,
                   colorMat
                }
+            end
+         end
+      end
+   end
+   if next(disabledGroups) then
+      for groupI, group in pairs(self.groups) do
+         local myDist = group.distance
+         for name, modelparts in pairs(groupsModelparts[groupI]) do
+            if disabledGroups[name] and disabledGroups[name] > myDist then
+               for _, v in pairs(modelparts) do
+                  v:setVisible(false)
+               end
             end
          end
       end
@@ -371,11 +413,15 @@ function clothesHandler:makeCopyWithOutfit(outfit)
       local tex = self.copyTextures[i]
       local myModelparts = {}
       groupsModelparts[i] = myModelparts
-      for _, v in pairs(myModels) do
-         local model = v:copy("")
-         model:setPrimaryTexture('CUSTOM', tex)
-         table.insert(myModelparts, model)
-         rootModel:addChild(model)
+      for k, modelparts in pairs(myModels) do
+         local tbl = {}
+         myModelparts[k] = tbl
+         for _, v in ipairs(modelparts) do
+            local model = v:copy("")
+            model:setPrimaryTexture('CUSTOM', tex)
+            table.insert(tbl, model)
+            rootModel:addChild(model)
+         end
       end
    end
    for name, modelparts in pairs(self.toggableModelsCopy) do
